@@ -26,11 +26,10 @@ class MnistDataLoader(BaseDataLoader):
         self.dataset = datasets.MNIST(self.data_dir, train=training, download=True, transform=trsfm)
         super().__init__(self.dataset, batch_size, shuffle, validation_split, num_workers)
 
-def preprocess_vibration_data(X_data, y_data, window_size=50, stride=25, period=100):
+def preprocess_vibration_data(X_data, y_data, window_size=50, window_count=10, stride=25, period=100):
     """
     X_data: 진동 데이터 리스트
     y_data: 라벨 리스트 ('good', 'bad')
-    Return: X_windows (N, 50, 1), y_windows (N, )
     """
     processed_windows = []
     processed_labels = []
@@ -50,38 +49,37 @@ def preprocess_vibration_data(X_data, y_data, window_size=50, stride=25, period=
             res_y = seasonal_decompose(df['y'], model='additive', period=period, extrapolate_trend='freq').resid
             res_z = seasonal_decompose(df['z'], model='additive', period=period, extrapolate_trend='freq').resid
             
-            residuals = pd.DataFrame({'x': res_x, 'y': res_y, 'z': res_z}).dropna()
-            if residuals.empty: continue
+            residuals = np.stack((res_x, res_y, res_z), axis = 0).T
 
-            # # t-sne정규화
-            # tsne = TSNE(n_components=1, random_state=42)
-            # tsne_1d = tsne.fit_transform(residuals)
-            # scaler = StandardScaler()
-            # norm_signal = scaler.fit_transform(tsne_1d).flatten()
+            if np.any(np.isnan(residuals)):
+                continue
             
-            # # 슬라이싱 윈도우
-            # n_windows = (len(norm_signal) - window_size) // stride + 1
-            # if n_windows <= 0: continue
+            max_idx = len(residuals) - window_size
+            start_idx = np.random.choice(max_idx + 1, size=window_count, replace=False)
 
-            # current_label = label_map.get(label_str, 0) # 매핑 안되면 0
+            slices = [residuals[i:i+window_size] for i in start_idx]
+            norm_slices = []
+            for slc in slices:
+                scaler = StandardScaler()
+                norm_slc = scaler.fit_transform(slc)
+                norm_slices.append(norm_slc)
+            
+            processed_windows.extend(norm_slices)
 
-            for i in range(n_windows):
-                start = i * stride
-                end = start + window_size
-                window = norm_signal[start:end]
-                
-                processed_windows.append(window.reshape(-1, 1))
+            current_label = label_map.get(label_str, 0) # 매핑 안되면 0
+
+            for i in range(window_count):              
                 processed_labels.append(current_label) 
             
         except Exception:
             continue
             
-    return np.array(processed_windows), np.array(processed_labels)
+    return torch.FloatTensor(np.array(processed_windows)), torch.LongTensor(np.array(processed_labels))
 
 class VibrationDataset(Dataset):
     def __init__(self, X_processed, y_processed, training=True):
-        self.X = torch.FloatTensor(X_processed)
-        self.y = torch.LongTensor(y_processed)
+        self.X = X_processed if torch.is_tensor(X_processed) else torch.FloatTensor(X_processed)
+        self.y = y_processed if torch.is_tensor(y_processed) else torch.LongTensor(y_processed)
         self.training = training
 
     def __len__(self):
@@ -100,10 +98,11 @@ class VibrationDataset(Dataset):
 
 class VibrationDataLoader(BaseDataLoader):
     def __init__(self, data_dir, batch_size, shuffle=True, validation_split=0.0, num_workers=1, 
-                 window_size=50, stride=25, period=100, training=True):
+                 window_size=50, window_count = 10, stride=25, period=100, training=True):
         
         self.data_dir = Path(data_dir).absolute()
-        self.machines = ["M01", "M02", "M03"]
+        # self.machines = ["M01", "M02", "M03"]
+        self.machines = ["M01"] # test
         self.process_names = ["OP00","OP01","OP03","OP04","OP05","OP06","OP07","OP08","OP10","OP11","OP12"] #step drill
  
         if training:
@@ -132,7 +131,7 @@ class VibrationDataLoader(BaseDataLoader):
 
         # 전처리 (라벨 포함)
         X_final, y_final = preprocess_vibration_data(
-            X_data_raw, y_data_raw, window_size, stride, period
+            X_data_raw, y_data_raw, window_size, window_count, stride, period
         )
         
         print(f"Dataset Built. Shape: {X_final.shape}, Labels: {y_final.shape}")
