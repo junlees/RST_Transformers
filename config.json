@@ -18,21 +18,26 @@
             "data_dir": "data/",
             "batch_size": 128,
             "shuffle": true,
-            "validation_split": 0.1,
+            "validation_split": 0.2, 
             "num_workers": 4,
 
             "window_size": 1024,
-            "window_count": 10,
+            "window_count": 100,
             "stride": 512,
             "period": 100,
-            "training": true
+            "training": true,
+            "split_ratios": {
+                "train": 0.6,
+                "val": 0.2,
+                "test": 0.2
+            }
         }
     },
     "optimizer": {
         "type": "Adam",
         "args":{
-            "lr": 0.001,
-            "weight_decay": 0,
+            "lr": 0.0001,
+            "weight_decay": 1e-5,
             "amsgrad": true
         }
     },
@@ -41,19 +46,19 @@
     "lr_scheduler": {
         "type": "StepLR",
         "args": {
-            "step_size": 10,
+            "step_size": 20,
             "gamma": 0.5
         }
     },
     "trainer": {
-        "epochs": 50,
+        "epochs": 100,
 
         "save_dir": "saved/",
         "save_period": 1,
         "verbosity": 2,
         
         "monitor": "min val_loss",
-        "early_stop": 10,
+        "early_stop": 20,
 
         "tensorboard": true
     }

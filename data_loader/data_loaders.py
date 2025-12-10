@@ -1,6 +1,8 @@
 from torchvision import datasets, transforms
 from base import BaseDataLoader
 import os
+import shutil
+import random
 import itertools
 import numpy as np
 import pandas as pd
@@ -96,13 +98,74 @@ class VibrationDataset(Dataset):
             # test: Input과 정답 라벨(0/1) 반환
             return data, label
 
+def prepare_data_split(source_dir, target_dir, ratios={'train': 0.8, 'val': 0.1, 'test': 0.1}):
+    if target_dir.exists():
+        return
+
+    print(f"Creating data split at {target_dir}...")
+    target_dir.mkdir(parents=True)
+    
+    for split in ratios.keys():
+        (target_dir / split).mkdir()
+
+    machines = ["M01", "M02", "M03"]
+    process_names = ["OP00","OP01","OP03","OP04","OP05","OP06","OP07","OP08","OP10","OP11","OP12"]
+    labels = ["good", "bad"]
+    
+    for machine in machines:
+        for process in process_names:
+            for label in labels:
+                src_path = source_dir / machine / process / label
+                if not src_path.exists():
+                    continue
+                
+                files = list(src_path.glob('*.h5'))
+                random.shuffle(files)
+                
+                n_total = len(files)
+                n_train = int(n_total * ratios['train'])
+                n_val = int(n_total * ratios['val'])
+                
+                splits = {
+                    'train': files[:n_train],
+                    'val': files[n_train:n_train+n_val],
+                    'test': files[n_train+n_val:]
+                }
+                
+                for split_name, split_files in splits.items():
+                    dest_path = target_dir / split_name / machine / process / label
+                    dest_path.mkdir(parents=True, exist_ok=True)
+                    for f in split_files:
+                        shutil.copy(f, dest_path / f.name)
+    print("Data split creation complete.")
+
 class VibrationDataLoader(BaseDataLoader):
     def __init__(self, data_dir, batch_size, shuffle=True, validation_split=0.0, num_workers=1, 
-                 window_size=50, window_count = 10, stride=25, period=100, training=True):
+                 window_size=50, window_count = 10, stride=25, period=100, training=True, split=None,
+                 split_ratios={'train': 0.8, 'val': 0.1, 'test': 0.1}):
         
-        self.data_dir = Path(data_dir).absolute()
-        # self.machines = ["M01", "M02", "M03"]
-        self.machines = ["M01"] # test
+        self.data_dir_raw = Path(data_dir).absolute()
+        self.split_dir = self.data_dir_raw.parent / 'data_split'
+        
+        prepare_data_split(self.data_dir_raw, self.split_dir, ratios=split_ratios)
+        
+        if split:
+            self.split = split
+        else:
+            self.split = 'train' if training else 'test'
+            
+        self.data_dir = self.split_dir / self.split
+        
+        # Save params for split_validation
+        self.window_size = window_size
+        self.window_count = window_count
+        self.stride = stride
+        self.period = period
+        self.num_workers = num_workers
+        self.batch_size = batch_size
+        self.split_ratios = split_ratios
+
+        self.machines = ["M01", "M02", "M03"]
         self.process_names = ["OP00","OP01","OP03","OP04","OP05","OP06","OP07","OP08","OP10","OP11","OP12"] #step drill
  
         if training:
@@ -113,14 +176,14 @@ class VibrationDataLoader(BaseDataLoader):
         X_data_raw = []
         y_data_raw = []
         
-        print(f"Loading raw data (Mode: {'Train' if training else 'Test'})...")
+        print(f"Loading data from {self.data_dir} (Split: {self.split})...")
         
         for process_name, machine, label in itertools.product(self.process_names, self.machines, self.labels):
             target_path = self.data_dir / machine / process_name / label
             if not target_path.exists(): continue
                 
             try:
-                data_list, label_list = data_loader_utils.load_tool_research_data(
+                data_list, _ = data_loader_utils.load_tool_research_data(
                     str(target_path), label=label, verbose=False
                 )
                 X_data_raw.extend(data_list)
@@ -137,4 +200,22 @@ class VibrationDataLoader(BaseDataLoader):
         print(f"Dataset Built. Shape: {X_final.shape}, Labels: {y_final.shape}")
         
         self.dataset = VibrationDataset(X_final, y_final, training=training)
-        super().__init__(self.dataset, batch_size, shuffle, validation_split, num_workers)
+        super().__init__(self.dataset, batch_size, shuffle, 0.0, num_workers)
+
+    def split_validation(self):
+        if self.split == 'train':
+            return VibrationDataLoader(
+                data_dir=self.data_dir_raw,
+                batch_size=self.batch_size,
+                shuffle=False,
+                validation_split=0.0,
+                num_workers=self.num_workers,
+                window_size=self.window_size,
+                window_count=self.window_count,
+                stride=self.stride,
+                period=self.period,
+                training=True,
+                split='val',
+                split_ratios=self.split_ratios
+            )
+        return None
