@@ -46,7 +46,7 @@
         }
     },
     "trainer": {
-        "epochs": 30,
+        "epochs": 50,
 
         "save_dir": "saved/",
         "save_period": 1,
@@ -55,6 +55,6 @@
         "monitor": "min val_loss",
         "early_stop": 10,
 
-        "tensorboard": false
+        "tensorboard": true
     }
 }
