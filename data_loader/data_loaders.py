@@ -28,19 +28,21 @@ class MnistDataLoader(BaseDataLoader):
         self.dataset = datasets.MNIST(self.data_dir, train=training, download=True, transform=trsfm)
         super().__init__(self.dataset, batch_size, shuffle, validation_split, num_workers)
 
-def preprocess_vibration_data(X_data, y_data, window_size=50, window_count=10, stride=25, period=100):
+def preprocess_vibration_data(X_data, y_data, filenames, window_size=50, window_count=10, stride=25, period=100, training=True):
     """
     X_data: 진동 데이터 리스트
     y_data: 라벨 리스트 ('good', 'bad')
+    filenames: 파일 이름 리스트
     """
     processed_windows = []
     processed_labels = []
+    processed_filenames = []
     
     print(f"Starting Preprocessing for {len(X_data)} sequences with labels...")
     
     label_map = {'good': 0, 'bad': 1}
     
-    for idx, (data_array, label_str) in enumerate(zip(X_data, y_data)):
+    for idx, (data_array, label_str, filename) in enumerate(zip(X_data, y_data, filenames)):
         if len(data_array) < period * 2: continue
             
         try:
@@ -57,7 +59,16 @@ def preprocess_vibration_data(X_data, y_data, window_size=50, window_count=10, s
                 continue
             
             max_idx = len(residuals) - window_size
-            start_idx = np.random.choice(max_idx + 1, size=window_count, replace=False)
+            
+            if training:
+                if max_idx + 1 >= window_count:
+                    start_idx = np.random.choice(max_idx + 1, size=window_count, replace=False)
+                else:
+                    if max_idx < 0: continue
+                    start_idx = np.random.choice(max_idx + 1, size=max_idx + 1, replace=False)
+            else:
+                if max_idx < 0: continue
+                start_idx = np.arange(0, max_idx + 1, stride)
 
             slices = [residuals[i:i+window_size] for i in start_idx]
             norm_slices = []
@@ -70,18 +81,20 @@ def preprocess_vibration_data(X_data, y_data, window_size=50, window_count=10, s
 
             current_label = label_map.get(label_str, 0) # 매핑 안되면 0
 
-            for i in range(window_count):              
+            for _ in range(len(slices)):              
                 processed_labels.append(current_label) 
+                processed_filenames.append(filename)
             
         except Exception:
             continue
             
-    return torch.FloatTensor(np.array(processed_windows)), torch.LongTensor(np.array(processed_labels))
+    return torch.FloatTensor(np.array(processed_windows)), torch.LongTensor(np.array(processed_labels)), processed_filenames
 
 class VibrationDataset(Dataset):
-    def __init__(self, X_processed, y_processed, training=True):
+    def __init__(self, X_processed, y_processed, filenames, training=True):
         self.X = X_processed if torch.is_tensor(X_processed) else torch.FloatTensor(X_processed)
         self.y = y_processed if torch.is_tensor(y_processed) else torch.LongTensor(y_processed)
+        self.filenames = filenames
         self.training = training
 
     def __len__(self):
@@ -90,13 +103,14 @@ class VibrationDataset(Dataset):
     def __getitem__(self, idx):
         data = self.X[idx]
         label = self.y[idx]
+        filename = self.filenames[idx]
         
         if self.training:
             # train: Autoencoder는 Input이 Target
             return data, data
         else:
             # test: Input과 정답 라벨(0/1) 반환
-            return data, label
+            return data, label, filename
 
 def prepare_data_split(source_dir, target_dir, ratios={'train': 0.8, 'val': 0.1, 'test': 0.1}):
     if target_dir.exists():
@@ -122,15 +136,22 @@ def prepare_data_split(source_dir, target_dir, ratios={'train': 0.8, 'val': 0.1,
                 files = list(src_path.glob('*.h5'))
                 random.shuffle(files)
                 
-                n_total = len(files)
-                n_train = int(n_total * ratios['train'])
-                n_val = int(n_total * ratios['val'])
-                
-                splits = {
-                    'train': files[:n_train],
-                    'val': files[n_train:n_train+n_val],
-                    'test': files[n_train+n_val:]
-                }
+                if label == 'bad':
+                    splits = {
+                        'train': [],
+                        'val': [],
+                        'test': files
+                    }
+                else:
+                    n_total = len(files)
+                    n_train = int(n_total * ratios['train'])
+                    n_val = int(n_total * ratios['val'])
+                    
+                    splits = {
+                        'train': files[:n_train],
+                        'val': files[n_train:n_train+n_val],
+                        'test': files[n_train+n_val:]
+                    }
                 
                 for split_name, split_files in splits.items():
                     dest_path = target_dir / split_name / machine / process / label
@@ -175,6 +196,7 @@ class VibrationDataLoader(BaseDataLoader):
 
         X_data_raw = []
         y_data_raw = []
+        filenames_raw = []
         
         print(f"Loading data from {self.data_dir} (Split: {self.split})...")
         
@@ -183,23 +205,24 @@ class VibrationDataLoader(BaseDataLoader):
             if not target_path.exists(): continue
                 
             try:
-                data_list, _ = data_loader_utils.load_tool_research_data(
+                data_list, file_labels = data_loader_utils.load_tool_research_data(
                     str(target_path), label=label, verbose=False
                 )
                 X_data_raw.extend(data_list)
-                y_data_raw.extend([label] * len(data_list)) 
+                y_data_raw.extend([label] * len(data_list))
+                filenames_raw.extend(file_labels)
                 
             except Exception as e:
                 print(f"Failed: {target_path} {e}")
 
         # 전처리 (라벨 포함)
-        X_final, y_final = preprocess_vibration_data(
-            X_data_raw, y_data_raw, window_size, window_count, stride, period
+        X_final, y_final, filenames_final = preprocess_vibration_data(
+            X_data_raw, y_data_raw, filenames_raw, window_size, window_count, stride, period, training=training
         )
         
         print(f"Dataset Built. Shape: {X_final.shape}, Labels: {y_final.shape}")
         
-        self.dataset = VibrationDataset(X_final, y_final, training=training)
+        self.dataset = VibrationDataset(X_final, y_final, filenames_final, training=training)
         super().__init__(self.dataset, batch_size, shuffle, 0.0, num_workers)
 
     def split_validation(self):

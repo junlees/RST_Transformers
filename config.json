@@ -1,5 +1,5 @@
 {
-    "name": "STL_Transformer_test_1",
+    "name": "STL_Transformer_test_4",
     "n_gpu": 1,
 
     "arch": {
@@ -9,20 +9,20 @@
             "d_model": 64,
             "nhead": 4,
             "num_layers": 2,
-            "window_size": 1024
+            "window_size": 50
         }
     },
     "data_loader": {
         "type": "VibrationDataLoader",
         "args":{
             "data_dir": "data/",
-            "batch_size": 128,
+            "batch_size": 64,
             "shuffle": true,
             "validation_split": 0.2, 
             "num_workers": 4,
 
-            "window_size": 1024,
-            "window_count": 100,
+            "window_size": 50,
+            "window_count": 10,
             "stride": 512,
             "period": 100,
             "training": true,
@@ -36,13 +36,17 @@
     "optimizer": {
         "type": "Adam",
         "args":{
-            "lr": 0.0001,
-            "weight_decay": 1e-5,
+            "lr": 0.001,
+            "weight_decay": 0,
             "amsgrad": true
         }
     },
     "loss": "mse_loss",
-    "metrics": [],
+    "metrics": [
+        "mse",
+        "mae",
+        "rmse"
+    ],
     "lr_scheduler": {
         "type": "StepLR",
         "args": {
