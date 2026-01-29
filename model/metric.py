@@ -34,5 +34,9 @@ def mae(output, target):
 def rmse(output, target):
     with torch.no_grad():
         return torch.sqrt(F.mse_loss(output, target)).item()
+    
+def cross_entropy(output, target):
+    with torch.no_grad():
+        return F.cross_entropy(output, target).item()
 
 
