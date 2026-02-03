@@ -23,7 +23,9 @@ def main(config):
 
     # setup data_loader instances
     data_loader = config.init_obj('data_loader', module_data)
-    valid_data_loader = data_loader.split_validation()
+    # valid_data_loader = data_loader.split_validation()
+    valid_data_loader = None
+    # validation 안하고 진행
 
     # build model architecture, then print to console
     model = config.init_obj('arch', module_arch)

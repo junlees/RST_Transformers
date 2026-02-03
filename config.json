@@ -1,59 +1,68 @@
 {
-    "name": "STL_Transformer_4",
+    "name": "STL_Transformer_test_12",
     "n_gpu": 1,
 
     "arch": {
         "type": "TransformerAutoencoder",
         "args": {
-            "input_dim": 1,
-            "d_model": 64,
+            "input_dim": 3,
+            "d_model": 128,
             "nhead": 4,
             "num_layers": 2,
-            "window_size": 1024
+            "window_size": 2000
         }
     },
     "data_loader": {
         "type": "VibrationDataLoader",
         "args":{
             "data_dir": "data/",
-            "batch_size": 128,
+            "batch_size": 32,
             "shuffle": true,
-            "validation_split": 0.1,
+            "validation_split": 0.2, 
             "num_workers": 4,
 
-            "window_size": 1024,
-            "stride": 512,
-            "period": 100,
-            "training": true
+            "window_size": 2000,
+            "window_count": 20,
+            "stride": 0,
+            "period": 500,
+            "training": true,
+            "split_ratios": {
+                "train": 0.8,
+                "val": 0.0,
+                "test": 0.2
+            }
         }
     },
     "optimizer": {
         "type": "Adam",
         "args":{
-            "lr": 0.001,
+            "lr": 0.0001,
             "weight_decay": 0,
             "amsgrad": true
         }
     },
-    "loss": "reconstruction_loss",
-    "metrics": [],
+    "loss": "mse_loss",
+    "metrics": [
+        "cross_entropy",
+        "mse"
+    ],
     "lr_scheduler": {
         "type": "StepLR",
         "args": {
-            "step_size": 10,
+            "step_size": 20,
             "gamma": 0.5
         }
     },
     "trainer": {
-        "epochs": 100,
+        "epochs": 10,
 
         "save_dir": "saved/",
         "save_period": 1,
         "verbosity": 2,
         
-        "monitor": "min val_loss",
-        "early_stop": 10,
+        "monitor": "min loss",
+        "early_stop": 20,
 
-        "tensorboard": false
+        "tensorboard": true
     }
 }
