@@ -261,7 +261,10 @@ class VibrationDataLoader(BaseDataLoader):
                 print(f"Loading scaler from {scaler_path}")
                 scaler = joblib.load(scaler_path)
             else:
-                print("Warning: Scaler not found! Test data will not be normalized globally.")
+                raise FileNotFoundError(
+                    f"Scaler not found at {scaler_path}. "
+                    f"Train the model first to generate the scaler."
+                )
 
         # 전처리 (라벨 포함)
         X_final, y_final, filenames_final, fitted_scaler = preprocess_vibration_data(

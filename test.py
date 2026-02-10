@@ -60,23 +60,24 @@ def main(config, save_images=False):
     bad_metrics = torch.zeros(len(metric_fns))
     bad_count = 0
     
-    # 파일별 손실 저장 
+    # 파일별 손실 저장
     # Structure: {filename: {'losses': [], 'label': str}}
     file_stats = {}
-    
-    sample_idx = 0
+    # 파일별 윈도우 데이터 저장 (이미지 생성용)
+    # Structure: {filename: {'windows': [(original, reconstructed, mse), ...], 'label': str}}
+    file_windows = {}
 
     with torch.no_grad():
-        for i, (data, target, filenames) in enumerate(tqdm(data_loader)):
+        for batch_idx, (data, target, filenames) in enumerate(tqdm(data_loader)):
             data, target = data.to(device), target.to(device)
             output = model(data)
 
-            # 손실, 평가 지표 
+            # 손실, 평가 지표
             loss = loss_fn(output, data)
             batch_size = data.shape[0]
             total_loss += loss.item() * batch_size
-            for i, metric in enumerate(metric_fns):
-                total_metrics[i] += metric(output, data) * batch_size
+            for m_idx, metric in enumerate(metric_fns):
+                total_metrics[m_idx] += metric(output, data) * batch_size
 
             # Per-sample processing
             data_np = data.cpu().numpy()
@@ -89,33 +90,20 @@ def main(config, save_images=False):
                 label_val = target_np[j]
                 filename = filenames[j]
                 label_str = "Good" if label_val == 0 else "Bad"
-                
+
                 # MSE
                 mse = np.mean((original - reconstructed) ** 2)
-                
+
                 # Store stats
                 if filename not in file_stats:
                     file_stats[filename] = {'losses': [], 'label': label_str}
                 file_stats[filename]['losses'].append(mse)
 
-                # Visualization
+                # 파일별 윈도우 데이터 수집
                 if save_images:
-                    fig, axes = plt.subplots(3, 1, figsize=(10, 10))
-                    
-                    fig.suptitle(f'Sample {sample_idx} ({label_str}) - MSE: {mse:.7f}\nFile: {filename}')
-                    
-                    for k in range(3): # 3 channels
-                        axes[k].plot(original[:, k], label='Original', color='blue', alpha=0.6)
-                        axes[k].plot(reconstructed[:, k], label='Reconstructed', color='red', alpha=0.6, linestyle='--')
-                        axes[k].set_ylabel(f'Axis {k}')
-                        axes[k].legend()
-                    
-                    plt.tight_layout()
-                    save_path = os.path.join(result_dir, f'seq_{sample_idx:05d}_{label_str}.png')
-                    plt.savefig(save_path)
-                    plt.close(fig)
-                
-                sample_idx += 1
+                    if filename not in file_windows:
+                        file_windows[filename] = {'windows': [], 'label': label_str}
+                    file_windows[filename]['windows'].append((original, reconstructed, mse))
 
             # Separate by label (0: good, 1: bad)
             good_idx = (target == 0).nonzero(as_tuple=True)[0]
@@ -125,16 +113,16 @@ def main(config, save_images=False):
                 g_out = output[good_idx]
                 g_data = data[good_idx]
                 good_loss += loss_fn(g_out, g_data).item() * len(good_idx)
-                for i, metric in enumerate(metric_fns):
-                    good_metrics[i] += metric(g_out, g_data) * len(good_idx)
+                for m_idx, metric in enumerate(metric_fns):
+                    good_metrics[m_idx] += metric(g_out, g_data) * len(good_idx)
                 good_count += len(good_idx)
 
             if len(bad_idx) > 0:
                 b_out = output[bad_idx]
                 b_data = data[bad_idx]
                 bad_loss += loss_fn(b_out, b_data).item() * len(bad_idx)
-                for i, metric in enumerate(metric_fns):
-                    bad_metrics[i] += metric(b_out, b_data) * len(bad_idx)
+                for m_idx, metric in enumerate(metric_fns):
+                    bad_metrics[m_idx] += metric(b_out, b_data) * len(bad_idx)
                 bad_count += len(bad_idx)
 
     n_samples = len(data_loader.sampler)
@@ -178,6 +166,99 @@ def main(config, save_images=False):
                 'all_mses': str(losses)
             })
     logger.info(f"File reconstruction stats saved to {file_stats_path}")
+
+    # 파일별 이상 윈도우 시각화
+    if save_images and file_windows:
+        # 이상 판정 임계값: good 파일의 윈도우 MSE mean + 2*std
+        good_mses = []
+        for fdata in file_windows.values():
+            if fdata['label'] == 'Good':
+                good_mses.extend([w[2] for w in fdata['windows']])
+
+        if good_mses:
+            threshold = np.mean(good_mses) + 2 * np.std(good_mses)
+        else:
+            all_mses = [w[2] for fdata in file_windows.values() for w in fdata['windows']]
+            threshold = np.mean(all_mses) + 2 * np.std(all_mses)
+
+        logger.info(f"Anomaly threshold (good mean + 2*std): {threshold:.7f}")
+
+        window_size = data_loader_args['window_size']
+        stride = data_loader_args.get('stride', 0)
+        actual_stride = stride if stride > 0 else window_size
+
+        for filename, fdata in tqdm(file_windows.items(), desc="Saving per-file images"):
+            windows = fdata['windows']
+            label = fdata['label']
+            n_windows = len(windows)
+
+            # 윈도우를 이어붙여 전체 시계열 복원
+            total_len = (n_windows - 1) * actual_stride + window_size
+            full_original = np.zeros((total_len, 3))
+            full_reconstructed = np.zeros((total_len, 3))
+            overlap_count = np.zeros((total_len, 1))
+
+            window_mses = []
+            for w_idx, (orig, recon, mse_val) in enumerate(windows):
+                start = w_idx * actual_stride
+                end = start + window_size
+                full_original[start:end] += orig
+                full_reconstructed[start:end] += recon
+                overlap_count[start:end] += 1
+                window_mses.append(mse_val)
+
+            full_original /= overlap_count
+            full_reconstructed /= overlap_count
+
+            window_mses = np.array(window_mses)
+            anomalous = window_mses > threshold
+            anomaly_count = int(np.sum(anomalous))
+            file_mean_mse = np.mean(window_mses)
+
+            # 그래프 생성: 3축 시계열 + MSE 바 차트
+            fig, axes = plt.subplots(4, 1, figsize=(16, 12),
+                                     gridspec_kw={'height_ratios': [1, 1, 1, 0.8]})
+            fig.suptitle(
+                f'{filename} [{label}]\n'
+                f'Mean MSE: {file_mean_mse:.6f} | Threshold: {threshold:.6f} | '
+                f'Anomalous Windows: {anomaly_count}/{n_windows}',
+                fontsize=11
+            )
+
+            axis_labels = ['X-axis', 'Y-axis', 'Z-axis']
+            time_axis = np.arange(total_len)
+
+            for k in range(3):
+                axes[k].plot(time_axis, full_original[:, k],
+                             color='blue', alpha=0.7, linewidth=0.5, label='Original')
+                axes[k].plot(time_axis, full_reconstructed[:, k],
+                             color='green', alpha=0.5, linewidth=0.5, label='Reconstructed')
+                # 이상 윈도우 영역 표시
+                for w_idx in range(n_windows):
+                    if anomalous[w_idx]:
+                        w_start = w_idx * actual_stride
+                        w_end = w_start + window_size
+                        axes[k].axvspan(w_start, w_end, alpha=0.15, color='red')
+                axes[k].set_ylabel(axis_labels[k])
+                if k == 0:
+                    axes[k].legend(loc='upper right')
+
+            # 윈도우별 MSE 바 차트
+            bar_colors = ['red' if a else 'steelblue' for a in anomalous]
+            axes[3].bar(np.arange(n_windows), window_mses, color=bar_colors, alpha=0.7)
+            axes[3].axhline(y=threshold, color='red', linestyle='--', linewidth=1,
+                            label=f'Threshold: {threshold:.6f}')
+            axes[3].set_xlabel('Window Index')
+            axes[3].set_ylabel('MSE')
+            axes[3].legend(loc='upper right')
+
+            plt.tight_layout()
+            safe_name = filename.replace('/', '_').replace('\\', '_').replace('.', '_')
+            save_path = os.path.join(result_dir, f'{safe_name}_{label}.png')
+            plt.savefig(save_path, dpi=150)
+            plt.close(fig)
+
+        logger.info(f"Per-file reconstruction images saved to {result_dir}")
 
 
 if __name__ == '__main__':

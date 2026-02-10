@@ -23,7 +23,7 @@
 
             "window_size": 2000,
             "window_count": 20,
-            "stride": 0,
+            "stride": 400,
             "period": 500,
             "training": true,
             "split_ratios": {
@@ -43,13 +43,13 @@
     },
     "loss": "mse_loss",
     "metrics": [
-        "cross_entropy",
-        "mse"
+        "mse",
+        "mae"
     ],
     "lr_scheduler": {
         "type": "StepLR",
         "args": {
-            "step_size": 20,
+            "step_size": 5,
             "gamma": 0.5
         }
     },
